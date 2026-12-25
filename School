@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Our School Classroom</title>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:wght@600&family=Manrope:wght@400;700&display=swap" rel="stylesheet">
+<style>
+body{margin:0;font-family:Manrope,sans-serif;background:#f3f5fb;color:#141b34;line-height:1.6}
+header{background:#14204a;color:#fff;padding:48px 20px;text-align:center;border-bottom:4px solid #c9a44c}
+h1,h2{font-family:Fraunces,serif;margin:0 0 12px}
+h1{font-size:2.2rem;line-height:1.2}
+h2{font-size:1.3rem;border-bottom:2px solid #c9a44c;padding-bottom:6px}
+main{max-width:720px;margin:auto;padding:24px 16px}
+section,form{background:#fff;padding:20px;border:1px solid #dde1ef;border-radius:14px;margin-bottom:20px;box-shadow:0 10px 30px #14204a14}
+input,select,textarea,button{font:inherit;padding:12px;margin:5px 0;width:100%;box-sizing:border-box;border:1px solid #c5cbe0;border-radius:8px}
+button{background:#14204a;color:#fff;font-weight:700;cursor:pointer}
+header button{width:auto;padding:12px 28px;background:#c9a44c;color:#14204a;border:0}
+article{padding:12px 0;border-bottom:1px solid #e6e9f4;overflow-wrap:anywhere;white-space:pre-wrap}
+article a{display:inline-block;background:#c9a44c;color:#14204a;font-weight:700;padding:6px 20px;border-radius:8px;text-decoration:none}
+article button{width:auto;padding:6px 14px;margin-left:10px;background:#9b2c2c}
+:focus-visible{outline:3px solid #c9a44c;outline-offset:2px}
+[hidden]{display:none}
+</style>
+</head>
+<body>
+<header><img src="logo.png" alt="School logo" height="80" onerror="this.remove()"><h1>Our School Classroom</h1><button id="login">Sign in with Google</button></header>
+<main>
+<p id="msg">Please sign in. Only approved students can see the lessons.</p>
+<div id="teacher" hidden>
+<form id="post">
+<h2>Add a post</h2>
+<select id="cls" aria-label="Class"><option>All classes</option><option>Class 1</option><option>Class 2</option><option>Class 3</option><option>Class 4</option><option>Class 5</option><option>Class 6</option><option>Class 7</option><option>Class 8</option><option>Class 9</option><option>Class 10</option><option>Class 11</option><option>Class 12</option></select>
+<select id="type"><option value="notice">Notice</option><option value="video">Video</option><option value="notes">Notes</option></select>
+<input id="title" placeholder="Title" required>
+<textarea id="body" placeholder="Notice text, or paste the YouTube / Drive link" required></textarea>
+<button>Publish</button>
+</form>
+<form id="student">
+<h2>Students</h2>
+<input id="email" type="email" placeholder="Student's Gmail" required>
+<button>Approve student</button>
+<div id="students"></div>
+</form>
+</div>
+<div id="content" hidden>
+<section><select id="filter" aria-label="Show class"><option value="">Show every class</option><option>Class 1</option><option>Class 2</option><option>Class 3</option><option>Class 4</option><option>Class 5</option><option>Class 6</option><option>Class 7</option><option>Class 8</option><option>Class 9</option><option>Class 10</option><option>Class 11</option><option>Class 12</option></select>
+<input id="search" type="search" placeholder="Search by title or word"></section>
+<section><h2>Notices</h2><div id="notice"></div></section>
+<section><h2>Videos</h2><div id="video"></div></section>
+<section><h2>Notes</h2><div id="notes"></div></section>
+</div>
+</main>
+<script type="module">
+import {initializeApp} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+import {getAuth,GoogleAuthProvider,signInWithPopup,signOut,onAuthStateChanged} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+import {getFirestore,collection,doc,addDoc,setDoc,deleteDoc,onSnapshot,query,orderBy,serverTimestamp} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+
+// 1. Paste your Firebase config here
+const config = {apiKey:"AIzaSyBPBw6dGCNh5R5EuzUY4FYXkQ6kBrkQIZs",authDomain:"school-8edba.firebaseapp.com",projectId:"school-8edba",appId:"1:540801409791:web:879944e006c65bbd0ee2ca"};
+// 2. Your own Gmail, in small letters
+const TEACHER = "sumankr745official@gmail.com";
+
+const app = initializeApp(config), auth = getAuth(app), db = getFirestore(app);
+const $ = id => document.getElementById(id);
+let stops = [];
+
+$("login").onclick = () => auth.currentUser ? signOut(auth) : signInWithPopup(auth,new GoogleAuthProvider());
+
+function row(text, link, ref){
+  const a = document.createElement("article");
+  a.textContent = text + "\n";
+  if(link && link.startsWith("https://")){
+    const l = document.createElement("a");
+    l.href = link; l.target = "_blank"; l.rel = "noopener"; l.textContent = "Open";
+    a.append(l);
+  }
+  if(ref){
+    const b = document.createElement("button");
+    b.type = "button"; b.textContent = "Remove";
+    b.onclick = () => deleteDoc(ref);
+    a.append(b);
+  }
+  return a;
+}
+const clear = () => ["notice","video","notes","students"].forEach(i => $(i).replaceChildren());
+
+onAuthStateChanged(auth, user => {
+  stops.forEach(s => s()); stops = []; clear();
+  $("content").hidden = $("teacher").hidden = true;
+  $("login").textContent = user ? "Sign out" : "Sign in with Google";
+  $("msg").textContent = user ? "Checking access…" : "Please sign in. Only approved students can see the lessons.";
+  if(!user) return;
+  const boss = user.email === TEACHER;
+  $("teacher").hidden = !boss;
+  stops.push(onSnapshot(query(collection(db,"posts"),orderBy("at","desc")), snap => {
+    $("content").hidden = false; $("msg").textContent = "Signed in as " + user.email;
+    ["notice","video","notes"].forEach(i => $(i).replaceChildren());
+    snap.forEach(d => {
+      const p = d.data(), n = p.type === "notice";
+      const c = p.cls || "All classes";
+      const a = row(c + ": " + (n ? p.title+"\n"+p.body : p.title), n ? "" : p.body, boss && d.ref);
+      a.dataset.cls = c;
+      a.dataset.text = (c + " " + p.title + (n ? " " + p.body : "")).toLowerCase();
+      $(p.type).append(a);
+    });
+    show();
+  }, () => {
+    $("content").hidden = true; clear();
+    $("msg").textContent = "Sorry, " + user.email + " is not approved. Ask your teacher.";
+  }));
+  if(boss) stops.push(onSnapshot(collection(db,"students"), snap => {
+    $("students").replaceChildren(...snap.docs.map(d => row(d.id,"",d.ref)));
+  }));
+});
+
+function show(){
+  const c = $("filter").value, s = $("search").value.trim().toLowerCase();
+  document.querySelectorAll("#content article").forEach(a => {
+    a.hidden = (c && a.dataset.cls !== c && a.dataset.cls !== "All classes") || !a.dataset.text.includes(s);
+  });
+}
+$("filter").onchange = $("search").oninput = show;
+
+$("post").onsubmit = async e => {
+  e.preventDefault();
+  await addDoc(collection(db,"posts"),{cls:$("cls").value,type:$("type").value,title:$("title").value,body:$("body").value.trim(),at:serverTimestamp()});
+  e.target.reset();
+};
+$("student").onsubmit = async e => {
+  e.preventDefault();
+  await setDoc(doc(db,"students",$("email").value.trim().toLowerCase()),{ok:true});
+  e.target.reset();
+};
+</script>
+</body>
+</html>
