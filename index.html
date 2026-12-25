@@ -71,6 +71,7 @@ input[type=checkbox]{width:auto;margin-right:8px}
 <select id="type"><option value="notice">Notice</option><option value="video">Video</option><option value="notes">Notes</option></select>
 <input id="title" placeholder="Title" required>
 <textarea id="body" placeholder="Notice text, or paste the YouTube / Drive link" required></textarea>
+<label><input id="play" type="checkbox">Play inside website (Unlisted YouTube videos only)</label>
 <button>Publish</button>
 </form>
 </div>
@@ -142,6 +143,15 @@ function link(url){
   l.href = url; l.target = "_blank"; l.rel = "noopener"; l.textContent = "Open";
   return l;
 }
+function player(url){
+  const id = url.match(/(?:youtu\.be\/|[?&]v=|\/shorts\/|\/live\/|\/embed\/)([\w-]{11})/)?.[1];
+  if(!id || !/^https:\/\/(www\.|m\.)?(youtube\.com|youtu\.be)\//.test(url)) return "";
+  const f = document.createElement("iframe");
+  f.src = "https://www.youtube.com/embed/" + id;
+  f.title = "Video"; f.allowFullscreen = true; f.referrerPolicy = "strict-origin-when-cross-origin";
+  f.style.cssText = "display:block;width:100%;aspect-ratio:16/9;border:0;margin:8px 0";
+  return f;
+}
 function show(){
   const s = $("search").value.trim().toLowerCase();
   document.querySelectorAll("#content article").forEach(a => a.hidden = !a.textContent.toLowerCase().includes(s));
@@ -155,7 +165,7 @@ function posts(source, boss){
     ["notice","video","notes"].forEach(i => $(i).replaceChildren());
     snap.docs.sort((a,b) => (b.data().at?.seconds ?? 9e9) - (a.data().at?.seconds ?? 9e9)).forEach(d => {
       const p = d.data(), n = p.type === "notice";
-      $(p.type).append(row(p.cls + ": " + p.title + (n ? "\n" + p.body : ""), n ? "" : link(p.body), boss ? button("Remove", () => deleteDoc(d.ref)) : ""));
+      $(p.type).append(row(p.cls + ": " + p.title + (n ? "\n" + p.body : ""), p.play && p.type === "video" ? player(p.body) : "", n || (p.play && player(p.body)) ? "" : link(p.body), boss ? button("Remove", () => deleteDoc(d.ref)) : ""));
     });
     show();
   }, e => $("msg").textContent = "Could not load posts: " + e.code);
@@ -214,7 +224,7 @@ $("join").onsubmit = async e => {
 $("post").onsubmit = async e => {
   e.preventDefault();
   try{
-    await addDoc(collection(db,"posts"),{cls:$("cls").value,type:$("type").value,title:$("title").value,body:$("body").value.trim(),at:serverTimestamp()});
+    await addDoc(collection(db,"posts"),{cls:$("cls").value,type:$("type").value,play:$("play").checked,title:$("title").value,body:$("body").value.trim(),at:serverTimestamp()});
     e.target.reset();
   }catch(err){ alert("Could not publish: " + err.code); }
 };
