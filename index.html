@@ -21,13 +21,38 @@ article a{display:inline-block;background:#c9a44c;color:#14204a;font-weight:700;
 article button{width:auto;padding:6px 14px;margin-left:10px;background:#9b2c2c}
 :focus-visible{outline:3px solid #c9a44c;outline-offset:2px}
 [hidden]{display:none}
+label{display:block}
+input[type=checkbox]{width:auto;margin-right:8px}
 </style>
 </head>
 <body>
 <header><img src="logo.png" alt="School logo" height="80" onerror="this.remove()"><h1>Our School Classroom</h1><button id="login">Sign in with Google</button></header>
 <main>
-<p id="msg">Please sign in. Only approved students can see the lessons.</p>
+<p id="msg">Students: sign in with your Gmail to open your class or ask for access.</p>
+<section>
+<h2>Terms and conditions</h2>
+<ol>
+<li>This website is only for approved students of our school.</li>
+<li>Do not share, copy, download or record any video, notes or notice without the admin's approval.</li>
+<li>Do not let anyone else use your account.</li>
+<li>Give correct details. The admin may refuse or remove access at any time.</li>
+<li>Your name, class, Gmail and phone number are saved so the admin can manage access.</li>
+<li>Students under 18 need a parent's or guardian's permission.</li>
+<li>Use this website at your own risk. The admin is not responsible for any loss or damage from using it.</li>
+</ol>
+<label><input id="agree" type="checkbox">I accept the terms and conditions, and I have my parent's permission if I am under 18.</label>
+</section>
+<form id="join" hidden>
+<h2>Ask for access</h2>
+<input id="myEmail" type="email" aria-label="Your Gmail" readonly>
+<input id="name" placeholder="Full name" maxlength="60" required>
+<select id="myClass" aria-label="Your class" required><option value="">Choose your class</option><option>Class 1</option><option>Class 2</option><option>Class 3</option><option>Class 4</option><option>Class 5</option><option>Class 6</option><option>Class 7</option><option>Class 8</option><option>Class 9</option><option>Class 10</option><option>Class 11</option><option>Class 12</option></select>
+<input id="phone" type="tel" placeholder="Phone number (student or parent)" maxlength="15" required>
+<button>Send request</button>
+</form>
 <div id="teacher" hidden>
+<section><h2>Requests</h2><div id="requests"></div></section>
+<section><h2>Approved students</h2><div id="students"></div></section>
 <form id="post">
 <h2>Add a post</h2>
 <select id="cls" aria-label="Class"><option>All classes</option><option>Class 1</option><option>Class 2</option><option>Class 3</option><option>Class 4</option><option>Class 5</option><option>Class 6</option><option>Class 7</option><option>Class 8</option><option>Class 9</option><option>Class 10</option><option>Class 11</option><option>Class 12</option></select>
@@ -36,16 +61,9 @@ article button{width:auto;padding:6px 14px;margin-left:10px;background:#9b2c2c}
 <textarea id="body" placeholder="Notice text, or paste the YouTube / Drive link" required></textarea>
 <button>Publish</button>
 </form>
-<form id="student">
-<h2>Students</h2>
-<input id="email" type="email" placeholder="Student's Gmail" required>
-<button>Approve student</button>
-<div id="students"></div>
-</form>
 </div>
 <div id="content" hidden>
-<section><select id="filter" aria-label="Show class"><option value="">Show every class</option><option>Class 1</option><option>Class 2</option><option>Class 3</option><option>Class 4</option><option>Class 5</option><option>Class 6</option><option>Class 7</option><option>Class 8</option><option>Class 9</option><option>Class 10</option><option>Class 11</option><option>Class 12</option></select>
-<input id="search" type="search" placeholder="Search by title or word"></section>
+<section><input id="search" type="search" placeholder="Search"></section>
 <section><h2>Notices</h2><div id="notice"></div></section>
 <section><h2>Videos</h2><div id="video"></div></section>
 <section><h2>Notes</h2><div id="notes"></div></section>
@@ -54,83 +72,114 @@ article button{width:auto;padding:6px 14px;margin-left:10px;background:#9b2c2c}
 <script type="module">
 import {initializeApp} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
 import {getAuth,GoogleAuthProvider,signInWithPopup,signOut,onAuthStateChanged} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
-import {getFirestore,collection,doc,addDoc,setDoc,deleteDoc,onSnapshot,query,orderBy,serverTimestamp} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+import {getFirestore,collection,doc,addDoc,setDoc,deleteDoc,onSnapshot,query,where,serverTimestamp} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
-// 1. Paste your Firebase config here
 const config = {apiKey:"AIzaSyBPBw6dGCNh5R5EuzUY4FYXkQ6kBrkQIZs",authDomain:"school-8edba.firebaseapp.com",projectId:"school-8edba",appId:"1:540801409791:web:879944e006c65bbd0ee2ca"};
-// 2. Your own Gmail, in small letters
 const TEACHER = "sumankr745official@gmail.com";
 
 const app = initializeApp(config), auth = getAuth(app), db = getFirestore(app);
 const $ = id => document.getElementById(id);
-let stops = [];
+let stops = [], postStop = null;
 
-$("login").onclick = () => auth.currentUser ? signOut(auth) : signInWithPopup(auth,new GoogleAuthProvider());
+try{ $("agree").checked = localStorage.getItem("agreed") === "yes"; }catch(e){}
+$("agree").onchange = () => { try{ localStorage.setItem("agreed", $("agree").checked ? "yes" : "no"); }catch(e){} };
+function accepted(){
+  if($("agree").checked) return true;
+  alert("Please tick the box to accept the terms and conditions first.");
+  $("agree").focus();
+  return false;
+}
+$("login").onclick = () => {
+  if(auth.currentUser) return signOut(auth);
+  if(accepted()) signInWithPopup(auth,new GoogleAuthProvider()).catch(e => $("msg").textContent = "Sign-in failed: " + e.code);
+};
 
-function row(text, link, ref){
+function button(label, run){
+  const b = document.createElement("button");
+  b.type = "button"; b.textContent = label;
+  b.onclick = () => run().catch(e => alert("Could not do this: " + e.code));
+  return b;
+}
+function row(text, ...extra){
   const a = document.createElement("article");
   a.textContent = text + "\n";
-  if(link && link.startsWith("https://")){
-    const l = document.createElement("a");
-    l.href = link; l.target = "_blank"; l.rel = "noopener"; l.textContent = "Open";
-    a.append(l);
-  }
-  if(ref){
-    const b = document.createElement("button");
-    b.type = "button"; b.textContent = "Remove";
-    b.onclick = () => deleteDoc(ref);
-    a.append(b);
-  }
+  a.append(...extra);
   return a;
 }
-const clear = () => ["notice","video","notes","students"].forEach(i => $(i).replaceChildren());
+function link(url){
+  if(!url.startsWith("https://")) return "";
+  const l = document.createElement("a");
+  l.href = url; l.target = "_blank"; l.rel = "noopener"; l.textContent = "Open";
+  return l;
+}
+function show(){
+  const s = $("search").value.trim().toLowerCase();
+  document.querySelectorAll("#content article").forEach(a => a.hidden = !a.textContent.toLowerCase().includes(s));
+}
+$("search").oninput = show;
+const clear = () => ["notice","video","notes","requests","students"].forEach(i => $(i).replaceChildren());
 
-onAuthStateChanged(auth, user => {
-  stops.forEach(s => s()); stops = []; clear();
-  $("content").hidden = $("teacher").hidden = true;
-  $("login").textContent = user ? "Sign out" : "Sign in with Google";
-  $("msg").textContent = user ? "Checking access…" : "Please sign in. Only approved students can see the lessons.";
-  if(!user) return;
-  const boss = user.email === TEACHER;
-  $("teacher").hidden = !boss;
-  stops.push(onSnapshot(query(collection(db,"posts"),orderBy("at","desc")), snap => {
-    $("content").hidden = false; $("msg").textContent = "Signed in as " + user.email;
+function posts(source, boss){
+  return onSnapshot(source, snap => {
+    $("content").hidden = false;
     ["notice","video","notes"].forEach(i => $(i).replaceChildren());
-    snap.forEach(d => {
+    snap.docs.sort((a,b) => (b.data().at?.seconds ?? 9e9) - (a.data().at?.seconds ?? 9e9)).forEach(d => {
       const p = d.data(), n = p.type === "notice";
-      const c = p.cls || "All classes";
-      const a = row(c + ": " + (n ? p.title+"\n"+p.body : p.title), n ? "" : p.body, boss && d.ref);
-      a.dataset.cls = c;
-      a.dataset.text = (c + " " + p.title + (n ? " " + p.body : "")).toLowerCase();
-      $(p.type).append(a);
+      $(p.type).append(row(p.cls + ": " + p.title + (n ? "\n" + p.body : ""), n ? "" : link(p.body), boss ? button("Remove", () => deleteDoc(d.ref)) : ""));
     });
     show();
-  }, () => {
-    $("content").hidden = true; clear();
-    $("msg").textContent = "Sorry, " + user.email + " is not approved. Ask your teacher.";
-  }));
-  if(boss) stops.push(onSnapshot(collection(db,"students"), snap => {
-    $("students").replaceChildren(...snap.docs.map(d => row(d.id,"",d.ref)));
-  }));
+  }, e => $("msg").textContent = "Could not load posts: " + e.code);
+}
+
+onAuthStateChanged(auth, user => {
+  stops.forEach(s => s()); stops = []; postStop?.(); postStop = null; clear();
+  $("content").hidden = $("teacher").hidden = $("join").hidden = true;
+  $("join").reset();
+  $("login").textContent = user ? "Sign out" : "Sign in with Google";
+  $("msg").textContent = user ? "Checking access…" : "Students: sign in with your Gmail to open your class or ask for access.";
+  if(!user) return;
+  if(user.email === TEACHER){
+    $("teacher").hidden = false; $("msg").textContent = "Signed in as admin";
+    postStop = posts(collection(db,"posts"), true);
+    stops.push(onSnapshot(collection(db,"requests"), snap => {
+      $("requests").replaceChildren(...snap.docs.map(d => {
+        const r = d.data();
+        return row(r.name + "\n" + r.cls + "\n" + d.id + "\n" + r.phone,
+          button("Approve", async () => { await setDoc(doc(db,"students",d.id),{name:r.name,cls:r.cls,phone:r.phone}); await deleteDoc(d.ref); }),
+          button("Reject", () => deleteDoc(d.ref)));
+      }));
+    }));
+    stops.push(onSnapshot(collection(db,"students"), snap => {
+      $("students").replaceChildren(...snap.docs.map(d => row((d.data().name || "") + " (" + (d.data().cls || "no class") + ")\n" + d.id, button("Remove", () => deleteDoc(d.ref)))));
+    }));
+    return;
+  }
+  $("myEmail").value = user.email;
+  stops.push(onSnapshot(doc(db,"students",user.email), me => {
+    postStop?.(); postStop = null; clear(); $("content").hidden = true;
+    const cls = me.data()?.cls;
+    $("join").hidden = !!cls;
+    if(!cls){ $("msg").textContent = "You are not approved yet. Fill in the form below."; return; }
+    $("msg").textContent = "Welcome " + me.data().name + " (" + cls + ")";
+    postStop = posts(query(collection(db,"posts"), where("cls","in",[cls,"All classes"])), false);
+  }, e => $("msg").textContent = "Error: " + e.code));
 });
 
-function show(){
-  const c = $("filter").value, s = $("search").value.trim().toLowerCase();
-  document.querySelectorAll("#content article").forEach(a => {
-    a.hidden = (c && a.dataset.cls !== c && a.dataset.cls !== "All classes") || !a.dataset.text.includes(s);
-  });
-}
-$("filter").onchange = $("search").oninput = show;
-
+$("join").onsubmit = async e => {
+  e.preventDefault();
+  if(!accepted()) return;
+  try{
+    await setDoc(doc(db,"requests",auth.currentUser.email),{name:$("name").value.trim(),cls:$("myClass").value,phone:$("phone").value.trim(),accepted:true,at:serverTimestamp()});
+    $("join").hidden = true;
+    $("msg").textContent = "Request sent. Please wait for the admin to approve you.";
+  }catch(err){ $("msg").textContent = "Could not send: " + err.code; }
+};
 $("post").onsubmit = async e => {
   e.preventDefault();
-  await addDoc(collection(db,"posts"),{cls:$("cls").value,type:$("type").value,title:$("title").value,body:$("body").value.trim(),at:serverTimestamp()});
-  e.target.reset();
-};
-$("student").onsubmit = async e => {
-  e.preventDefault();
-  await setDoc(doc(db,"students",$("email").value.trim().toLowerCase()),{ok:true});
-  e.target.reset();
+  try{
+    await addDoc(collection(db,"posts"),{cls:$("cls").value,type:$("type").value,title:$("title").value,body:$("body").value.trim(),at:serverTimestamp()});
+    e.target.reset();
+  }catch(err){ alert("Could not publish: " + err.code); }
 };
 </script>
 </body>
