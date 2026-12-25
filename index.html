@@ -15,6 +15,10 @@ main{max-width:720px;margin:auto;padding:24px 16px}
 section,form{background:#fff;padding:20px;border:1px solid #dde1ef;border-radius:14px;margin-bottom:20px;box-shadow:0 10px 30px #14204a14}
 input,select,textarea,button{font:inherit;padding:12px;margin:5px 0;width:100%;box-sizing:border-box;border:1px solid #c5cbe0;border-radius:8px}
 button{background:#14204a;color:#fff;font-weight:700;cursor:pointer}
+#profile summary{list-style:none;cursor:pointer;width:56px;height:56px;margin:12px auto;border-radius:50%;background:#c9a44c;color:#14204a;font-weight:700;display:flex;align-items:center;justify-content:center;overflow:hidden}
+#profile summary img{width:100%;height:100%;object-fit:cover}
+#card{background:#fff;color:#141b34;max-width:320px;margin:auto;padding:16px;border-radius:14px;white-space:pre-line;overflow-wrap:anywhere}
+#card button{width:100%;background:#14204a;color:#fff}
 header button{width:auto;padding:12px 28px;background:#c9a44c;color:#14204a;border:0}
 article{padding:12px 0;border-bottom:1px solid #e6e9f4;overflow-wrap:anywhere;white-space:pre-wrap}
 article a{display:inline-block;background:#c9a44c;color:#14204a;font-weight:700;padding:6px 20px;border-radius:8px;text-decoration:none}
@@ -26,10 +30,17 @@ input[type=checkbox]{width:auto;margin-right:8px}
 </style>
 </head>
 <body>
-<header><img src="logo.png" alt="School logo" height="80" onerror="this.remove()"><h1>Our School Classroom</h1><button id="login">Sign in with Google</button></header>
+<header><img src="logo.png" alt="School logo" height="80" onerror="this.remove()"><h1>Our School Classroom</h1><details id="profile" hidden>
+<summary aria-label="My profile"><img id="avatar" alt="" hidden><span id="initial"></span></summary>
+<div id="card">
+<p id="info"></p>
+<label>Add or change photo<input id="photo" type="file" accept="image/*"></label>
+<button id="logout" type="button">Sign out</button>
+</div>
+</details></header>
 <main>
-<p id="msg">Students: sign in with your Gmail to open your class or ask for access.</p>
-<section>
+<p id="msg"></p>
+<section id="terms">
 <h2>Terms and conditions</h2>
 <ol>
 <li>This website is only for approved students of our school.</li>
@@ -41,6 +52,7 @@ input[type=checkbox]{width:auto;margin-right:8px}
 <li>Use this website at your own risk. The admin is not responsible for any loss or damage from using it.</li>
 </ol>
 <label><input id="agree" type="checkbox">I accept the terms and conditions, and I have my parent's permission if I am under 18.</label>
+<button id="login" type="button" hidden>Sign in with Google</button>
 </section>
 <form id="join" hidden>
 <h2>Ask for access</h2>
@@ -82,16 +94,34 @@ const $ = id => document.getElementById(id);
 let stops = [], postStop = null;
 
 try{ $("agree").checked = localStorage.getItem("agreed") === "yes"; }catch(e){}
-$("agree").onchange = () => { try{ localStorage.setItem("agreed", $("agree").checked ? "yes" : "no"); }catch(e){} };
+function screen(){
+  const u = auth.currentUser;
+  $("terms").hidden = !!u && $("agree").checked;
+  $("login").hidden = !!u || !$("agree").checked;
+}
+$("agree").onchange = () => { try{ localStorage.setItem("agreed", $("agree").checked ? "yes" : "no"); }catch(e){} screen(); };
 function accepted(){
   if($("agree").checked) return true;
   alert("Please tick the box to accept the terms and conditions first.");
-  $("agree").focus();
   return false;
 }
-$("login").onclick = () => {
-  if(auth.currentUser) return signOut(auth);
-  if(accepted()) signInWithPopup(auth,new GoogleAuthProvider()).catch(e => $("msg").textContent = "Sign-in failed: " + e.code);
+$("login").onclick = () => signInWithPopup(auth,new GoogleAuthProvider()).catch(e => $("msg").textContent = "Sign-in failed: " + e.code);
+$("logout").onclick = () => signOut(auth);
+
+function picture(url){
+  $("avatar").hidden = !url; $("initial").hidden = !!url;
+  if(url) $("avatar").src = url;
+}
+$("photo").onchange = async e => {
+  const file = e.target.files[0];
+  if(!file) return;
+  try{
+    const img = await createImageBitmap(file), side = Math.min(img.width,img.height);
+    const c = document.createElement("canvas"); c.width = c.height = 160;
+    c.getContext("2d").drawImage(img,(img.width-side)/2,(img.height-side)/2,side,side,0,0,160,160);
+    await setDoc(doc(db,"profiles",auth.currentUser.email),{photo:c.toDataURL("image/jpeg",0.8)});
+  }catch(err){ alert("Could not save the photo. Try another picture."); }
+  e.target.value = "";
 };
 
 function button(label, run){
@@ -135,9 +165,14 @@ onAuthStateChanged(auth, user => {
   stops.forEach(s => s()); stops = []; postStop?.(); postStop = null; clear();
   $("content").hidden = $("teacher").hidden = $("join").hidden = true;
   $("join").reset();
-  $("login").textContent = user ? "Sign out" : "Sign in with Google";
-  $("msg").textContent = user ? "Checking access…" : "Students: sign in with your Gmail to open your class or ask for access.";
+  screen();
+  $("profile").hidden = !user; $("profile").open = false;
+  $("msg").textContent = user ? "Checking access…" : "Read and accept the terms to sign in.";
   if(!user) return;
+  $("initial").textContent = user.email[0].toUpperCase();
+  $("info").textContent = (user.displayName || "") + "\n" + user.email + (user.email === TEACHER ? "\nAdmin" : "");
+  picture(user.photoURL);
+  stops.push(onSnapshot(doc(db,"profiles",user.email), d => picture(d.data()?.photo || user.photoURL), () => {}));
   if(user.email === TEACHER){
     $("teacher").hidden = false; $("msg").textContent = "Signed in as admin";
     postStop = posts(collection(db,"posts"), true);
@@ -159,6 +194,8 @@ onAuthStateChanged(auth, user => {
     postStop?.(); postStop = null; clear(); $("content").hidden = true;
     const cls = me.data()?.cls;
     $("join").hidden = !!cls;
+    const s = me.data();
+    $("info").textContent = cls ? s.name + "\n" + user.email + "\n" + cls + "\nPhone: " + (s.phone || "-") : (user.displayName || "") + "\n" + user.email + "\nNot approved yet";
     if(!cls){ $("msg").textContent = "You are not approved yet. Fill in the form below."; return; }
     $("msg").textContent = "Welcome " + me.data().name + " (" + cls + ")";
     postStop = posts(query(collection(db,"posts"), where("cls","in",[cls,"All classes"])), false);
